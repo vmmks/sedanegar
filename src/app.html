@@ -627,9 +627,14 @@ $('#chunks').addEventListener('click',e=>{
  else if(act==='ask'){S.target=c.id;openAsst()}
  else if(act==='more'){
   const i=S.cur.chunks.indexOf(c);
-  menu(b,[{icon:'mic',label:'ادامه ضبط در همین تکه',fn:()=>startRec(c)},{icon:'share',label:'اشتراک (تلگرام و…)',fn:()=>shareText(c.text)},{icon:'up',label:'بردن به بالا',fn:()=>move(i,-1)},{icon:'dn',label:'بردن به پایین',fn:()=>move(i,1)},'-',{icon:'trash',label:'حذف این تکه',danger:true,fn:()=>delChunks([c.id])}]);
+  menu(b,[{icon:'mic',label:'ادامه ضبط در همین تکه',fn:()=>startRec(c)},{icon:'wave',label:'گوش دادن به صدای ضبط‌شده',fn:()=>listen(c)},{icon:'share',label:'اشتراک (تلگرام و…)',fn:()=>shareText(c.text)},{icon:'up',label:'بردن به بالا',fn:()=>move(i,-1)},{icon:'dn',label:'بردن به پایین',fn:()=>move(i,1)},'-',{icon:'trash',label:'حذف این تکه',danger:true,fn:()=>delChunks([c.id])}]);
  }
 });
+function listen(c){
+ const a=c._audio||[];
+ if(!a.length){toast('صدای این تکه فقط تا وقتی صفحه باز است نگه داشته می‌شود');return}
+ modal('<h3>صدای ضبط‌شده</h3><p class="sub">'+toFa(a.length)+' بخش، همان صدایی که برای موتور فرستاده شد</p><div id="alist" style="display:grid;gap:8px"></div><div class="mfoot"><button class="btn" data-x>بستن</button></div>',(m,close)=>{const l=m.querySelector('#alist');a.forEach(b=>{const au=document.createElement('audio');au.controls=true;au.src=URL.createObjectURL(b);au.style.width='100%';l.appendChild(au)});m.querySelector('[data-x]').onclick=close});
+}
 function move(i,d){const a=S.cur.chunks,j=i+d;if(j<0||j>=a.length)return;pushUndo();[a[i],a[j]]=[a[j],a[i]];renderChunks();touch()}
 function delChunks(ids){pushUndo();S.cur.chunks=S.cur.chunks.filter(c=>!ids.includes(c.id));ids.forEach(id=>S.sel.delete(id));renderChunks();touch();toast(ids.length>1?toFa(ids.length)+' تکه حذف شد':'تکه حذف شد',true)}
 
@@ -671,7 +676,7 @@ class Rec{
  constructor(o){this.o=o;this.active=false;this.levels=[]}
  async start(){
   const AC=window.AudioContext||window.webkitAudioContext;
-  try{this.ctx=new AC({sampleRate:16000})}catch(e){this.ctx=new AC()}
+  this.ctx=new AC();
   if(this.ctx.state==='suspended')this.ctx.resume();
   this.stream=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:true,noiseSuppression:true,autoGainControl:true,channelCount:1}});
   let src;try{src=this.ctx.createMediaStreamSource(this.stream)}catch(e){try{this.ctx.close()}catch(er){}this.ctx=new AC();src=this.ctx.createMediaStreamSource(this.stream)}
@@ -704,10 +709,11 @@ class Rec{
  }
  concat(){const a=new Float32Array(this.segLen);let o=0;for(const b of this.seg){a.set(b,o);o+=b.length}return a}
  keepTail(n){const a=this.concat(),t=a.slice(Math.max(0,a.length-n));this.seg=[t];this.segLen=t.length;this.speech=0}
- flush(){if(!this.segLen)return;const pcm=this.concat(),ok=this.speech>=300;this.seg=[];this.segLen=0;this.speech=0;this.sil=0;if(ok)this.o.onSegment(encodeWAV(pcm,16000),pcm.length/16000)}
+ flush(){if(!this.segLen)return;const pcm=this.concat(),ok=this.speech>=300;this.seg=[];this.segLen=0;this.speech=0;this.sil=0;if(ok)this.o.onSegment(encodeWAV(normalize(pcm),16000),pcm.length/16000)}
  level(){if(!this.an)return 0;this.an.getByteTimeDomainData(this.td);let s=0;for(let i=0;i<this.td.length;i++){const v=(this.td[i]-128)/128;s+=v*v}return Math.sqrt(s/this.td.length)}
  async stop(){if(!this.active)return;this.active=false;try{this.proc.disconnect()}catch(e){}try{this.stream.getTracks().forEach(t=>t.stop())}catch(e){}this.flush();try{this.ctx.close().catch(()=>{})}catch(e){}}
 }
+function normalize(pcm){let pk=0;for(let i=0;i<pcm.length;i++){const a=Math.abs(pcm[i]);if(a>pk)pk=a}if(pk>0.001&&pk<0.7){const g=Math.min(10,0.9/pk);for(let i=0;i<pcm.length;i++)pcm[i]*=g}return pcm}
 function splitPCM(pcm,sr){
  const out=[],max=26*sr,minC=15*sr,win=sr/20;let st=0;
  while(pcm.length-st>max){
@@ -741,7 +747,7 @@ async function runQ(){
   try{
    const r=await api('/api/transcribe?mode='+it.mode+'&prompt='+encodeURIComponent(dictPrompt().slice(0,280)),{method:'POST',body:it.wav,headers:{'Content-Type':'audio/wav'}});
    Q.shift();const [p,c]=findChunk(it.pid,it.cid);
-   if(c){c._pend=Math.max(0,(c._pend||1)-1);c.dur=(c.dur||0)+it.dur;c.engine=r.engine;if(it.total){c._prog=it.idx/it.total;if(it.idx>=it.total)c._prog=0}appendTo(p,c,format(r.text,it.mode));if(p===S.cur)stBadge(null,c)}
+   if(c){c._audio=(c._audio||[]).concat(it.wav).slice(-40);c._pend=Math.max(0,(c._pend||1)-1);c.dur=(c.dur||0)+it.dur;c.engine=r.engine;if(it.total){c._prog=it.idx/it.total;if(it.idx>=it.total)c._prog=0}appendTo(p,c,format(r.text,it.mode));if(p===S.cur)stBadge(null,c)}
    if(Date.now()-lastStat>20000)refreshStatus();
   }catch(e){
    if(e.message==='auth'){Q.length=0;break}
@@ -835,7 +841,7 @@ $('#file').onchange=async()=>{
   const OAC=window.OfflineAudioContext||window.webkitOfflineAudioContext;
   const off=new OAC(1,Math.ceil(buf.duration*16000),16000);const s=off.createBufferSource();s.buffer=buf;s.connect(off.destination);s.start(0);
   const out=await off.startRendering();const segs=splitPCM(out.getChannelData(0),16000);
-  segs.forEach((seg,i)=>enqueue({pid:p.id,cid:c.id,mode:c.mode,wav:encodeWAV(seg,16000),dur:seg.length/16000,idx:i+1,total:segs.length}));
+  segs.forEach((seg,i)=>enqueue({pid:p.id,cid:c.id,mode:c.mode,wav:encodeWAV(normalize(seg.slice()),16000),dur:seg.length/16000,idx:i+1,total:segs.length}));
   toast(toFa(segs.length)+' بخش در صف تبدیل ('+mmss(buf.duration)+')');
  }catch(e){
   p.chunks=p.chunks.filter(x=>x!==c);renderChunks();

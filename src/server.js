@@ -15,11 +15,6 @@ const CFG = {
   cfNeuronsPerMin: 46.63,
 };
 
-const PROMPTS = {
-  fa: 'متن فارسی روان با املای درست، نیم‌فاصله و علامت‌گذاری.',
-  en: 'Clear English dictation with correct spelling and punctuation.',
-  mix: 'متن فارسی که کلمه‌های انگلیسی مثل Cloudflare و Telegram و Instagram را با حروف انگلیسی می‌نویسد.',
-};
 
 const SYS = {
   fix: `You are a meticulous Persian (Farsi) copy editor working on text produced by speech-to-text.
@@ -89,10 +84,11 @@ function llmText(r) {
   }
   return '';
 }
-const HALLU = /^(?:[\s.،,!]*)(?:زیرنویس[^\n]*|subtitles? by[^\n]*|thanks? for watching[^\n]*|ممنون که (?:تماشا|دیدن)[^\n]*|amara\.org[^\n]*|\.+)$/i;
+const HALLU = /^(?:[\s.،,!\[\(]*)(?:موسیقی[\])\s.]*|زیرنویس[^\n]*|subtitles? by[^\n]*|thanks? for watching[^\n]*|ممنون که (?:تماشا|دیدن)[^\n]*|amara\.org[^\n]*|\.+)$/i;
 function cleanStt(text, prompt) {
   let t = String(text || '').trim();
   if (prompt && t.includes(prompt)) t = t.split(prompt).join('').trim();
+  t = t.replace(/(?:^|\s)(\S+)(?:\s+\1){2,}(?=\s|$)/g, ' $1').replace(/[\[(]\s*موسیقی\s*[\])]/g, '').trim();
   if (HALLU.test(t)) return '';
   return t;
 }
@@ -137,7 +133,8 @@ async function transcribe(req, env, ctx) {
   if (buf.byteLength > 24 * 1024 * 1024) throw new HttpError(413, 'فایل صوتی بیش از حد بزرگ است');
   const secs = wavSeconds(buf);
   const lang = mode === 'mix' ? null : mode;
-  const prompt = (PROMPTS[mode] + (extra ? ' ' + extra : '')).slice(0, 380);
+  // Only the user's own dictionary words are sent as a prompt: a generic prompt makes Whisper echo it back.
+  const prompt = extra.trim().slice(0, 300);
   let text = null, engine = '', note = '';
 
   if (env.GROQ_API_KEY) {
@@ -146,7 +143,7 @@ async function transcribe(req, env, ctx) {
       fd.append('file', new Blob([buf], { type: 'audio/wav' }), 'audio.wav');
       fd.append('model', CFG.groqStt);
       if (lang) fd.append('language', lang);
-      fd.append('prompt', prompt);
+      if (prompt) fd.append('prompt', prompt);
       fd.append('response_format', 'json');
       fd.append('temperature', '0');
       const r = await fetch('https://api.groq.com/openai/v1/audio/transcriptions', {
@@ -157,7 +154,8 @@ async function transcribe(req, env, ctx) {
     } catch (e) { note = 'groq ' + e.message; }
   }
   if (text === null && env.AI) {
-    const input = { audio: b64(buf), initial_prompt: prompt, vad_filter: true, condition_on_previous_text: false };
+    const input = { audio: b64(buf), task: 'transcribe' };
+    if (prompt) input.initial_prompt = prompt;
     if (lang) input.language = lang;
     const r = await env.AI.run(CFG.cfStt, input);
     text = (r && r.text) || ''; engine = 'cloudflare';
