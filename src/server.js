@@ -17,11 +17,15 @@ const CFG = {
 
 
 const SYS = {
-  fix: `You are a meticulous Persian (Farsi) copy editor working on text produced by speech-to-text.
-Fix ONLY spelling mistakes, half-spaces (ZWNJ, e.g. می‌خواهم، کتاب‌ها), and simple punctuation.
-Do NOT change wording, tone or meaning. Do NOT add, remove, summarize or explain anything.
+  fix: `You are an expert Persian (Farsi) editor who corrects the output of a speech-to-text engine.
+The engine hears the words right but often SPELLS them wrong. Fix these errors, choosing the word that fits the context:
+- Homophone letters: س/ص/ث، ز/ذ/ض/ظ، ت/ط، ه/ح، ا/ع، غ/ق (e.g. سادره → صادره، احتراما → احتراماً).
+- Missing or extra silent final «ه» (e.g. «به خواست اعلام» → «به خواسته اعلام»، «قطع زمین» → «قطعه زمین»).
+- Words wrongly split or merged, and half-spaces/ZWNJ (میرساند → می‌رساند، تجدید نظر → تجدیدنظر، کتاب ها → کتاب‌ها).
+- Arabic letters ي/ك → ی/ک, tanvin where standard (احتراماً، ضمناً)، simple punctuation.
+Do NOT rephrase, reorder, add, remove or summarize. Keep the speaker's words and tone, including colloquial words.
 Keep every line break exactly as it is. Keep English words in Latin letters.
-Write all numbers in Persian digits (۰-۹) with no spaces or dashes between digits.
+Keep numbers exactly as written, in Persian digits (۰-۹), with no spaces, dots, commas or dashes between digits.
 Return ONLY the corrected text, with no quotes, tags or commentary.`,
   formal: `You convert spoken, colloquial Persian into formal written Persian suitable for official letters (نثر رسمی اداری).
 Examples: «میخوام» → «خواهشمند است» or «درخواست دارم»، «بهش گفتم» → «به ایشان اعلام شد».
@@ -88,6 +92,8 @@ const HALLU = /^(?:[\s.،,!\[\(]*)(?:موسیقی[\])\s.]*|زیرنویس[^\n]*|
 function cleanStt(text, prompt) {
   let t = String(text || '').trim();
   if (prompt && t.includes(prompt)) t = t.split(prompt).join('').trim();
+  for (const bit of ['۴۷۳۸۲۹۱۶', '۰۹۱۲۶۵۸۳۰۴۷', '47382916', '09126583047']) if (t.includes(bit)) t = t.split(bit).join('').replace(/(شماره|تلفن|Number|phone)\s*[،,.]?\s*(?=[،,.]|$)/gi, '').trim();
+  t = t.replace(/^[\s.،,]+/, '');
   t = t.replace(/(?:^|\s)(\S+)(?:\s+\1){2,}(?=\s|$)/g, ' $1').replace(/[\[(]\s*موسیقی\s*[\])]/g, '').trim();
   if (HALLU.test(t)) return '';
   return t;
@@ -134,7 +140,9 @@ async function transcribe(req, env, ctx) {
   const secs = wavSeconds(buf);
   const lang = mode === 'mix' ? null : mode;
   // Only the user's own dictionary words are sent as a prompt: a generic prompt makes Whisper echo it back.
-  const prompt = extra.trim().slice(0, 300);
+  // A short style sample teaches Whisper to write numbers as joined digits. It is stripped if echoed back.
+  const style = mode === 'en' ? 'Number 47382916, phone 09126583047.' : 'شماره ۴۷۳۸۲۹۱۶، تلفن ۰۹۱۲۶۵۸۳۰۴۷.';
+  const prompt = (style + (extra.trim() ? ' ' + extra.trim() : '')).slice(0, 300);
   let text = null, engine = '', note = '';
 
   if (env.GROQ_API_KEY) {
@@ -176,7 +184,7 @@ async function llm(env, messages) {
       const r = await fetch('https://api.groq.com/openai/v1/chat/completions', {
         method: 'POST',
         headers: { Authorization: 'Bearer ' + env.GROQ_API_KEY, 'content-type': 'application/json' },
-        body: JSON.stringify({ model: CFG.groqChat, messages, temperature: 0.2, max_completion_tokens: 6000, reasoning_effort: 'low' }),
+        body: JSON.stringify({ model: CFG.groqChat, messages, temperature: 0.2, max_completion_tokens: 6000, reasoning_effort: 'medium' }),
       });
       if (r.ok) {
         const j = await r.json();
@@ -209,7 +217,8 @@ async function aiRoute(req, env, ctx) {
   let messages;
   if (action === 'fix' || action === 'formal') {
     if (!text.trim()) return json({ text: '' });
-    messages = [{ role: 'system', content: SYS[action] }, { role: 'user', content: text }];
+    const dict = String(b.dict || '').slice(0, 1500).trim();
+    messages = [{ role: 'system', content: SYS[action] + (dict ? '\nThe user\'s own names and terms (always spell these exactly so): ' + dict : '') }, { role: 'user', content: text }];
   } else if (action === 'chat') {
     const hist = Array.isArray(b.history) ? b.history.slice(-10) : [];
     messages = [{ role: 'system', content: SYS.chat }];

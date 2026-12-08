@@ -380,7 +380,7 @@ const MODES={fa:'پارسی‌نگار',mix:'آمیخته‌نگار',en:'انگ
 /* ======================= text rules ======================= */
 const U={'صفر':0,'یک':1,'دو':2,'سه':3,'چهار':4,'چار':4,'پنج':5,'شش':6,'شیش':6,'هفت':7,'هشت':8,'نه':9,'ده':10,'یازده':11,'دوازده':12,'سیزده':13,'چهارده':14,'چارده':14,'پانزده':15,'پونزده':15,'شانزده':16,'شونزده':16,'هفده':17,'هیفده':17,'هجده':18,'هیجده':18,'نوزده':19,'بیست':20,'سی':30,'چهل':40,'پنجاه':50,'شصت':60,'هفتاد':70,'هشتاد':80,'نود':90,'صد':100,'یکصد':100,'دویست':200,'سیصد':300,'چهارصد':400,'چارصد':400,'پانصد':500,'پونصد':500,'ششصد':600,'شیشصد':600,'هفتصد':700,'هشتصد':800,'نهصد':900};
 const M={'هزار':1e3,'میلیون':1e6,'ملیون':1e6,'میلیارد':1e9,'ملیارد':1e9};
-const AMB=new Set(['یک','نه','ده','سی']);
+const AMB=new Set(['یک','نه','ده','سی','هزار','میلیون','ملیون','میلیارد','ملیارد']);
 const RE=/^(.*?)([.،,!؟?؛:»)\]]*)$/;
 const has=(o,k)=>Object.prototype.hasOwnProperty.call(o,k);
 function numInfo(w){
@@ -416,7 +416,7 @@ function convertNumbers(line){
  }
  return out.join('');
 }
-const joinDigits=s=>s.replace(/([0-9\u06F0-\u06F9])(?:[ \u00A0\u200c]*[-–—_،,٬][ \u00A0\u200c]*|[ \u00A0]+)(?=[0-9\u06F0-\u06F9])/g,'$1');
+const joinDigits=s=>s.replace(/[0-9\u06F0-\u06F9]+(?:[.\u066B][0-9\u06F0-\u06F9]+){2,}/g,m=>m.replace(/[.\u066B]/g,'')).replace(/([0-9\u06F0-\u06F9])(?:[ \u00A0\u200c]*[-–—_،,٬][ \u00A0\u200c]*|[ \u00A0]+)(?=[0-9\u06F0-\u06F9])/g,'$1');
 const NLFA=/[  ]*(?:برو[  ]+)?(?:به[  ]+)?(?:خط[  ]+بعدی?|سطر[  ]+بعدی?|اینتر(?:[  ]+بزن)?)[  ]*[.،,!]?[  ]*/g;
 const NLEN=/[  ]*\b(?:new ?line|next line)\b[  ]*[.,!]?[  ]*/gi;
 const PB='(?:^|[ \u00A0]+)',PE='(?=[ \u00A0\n]|$)';
@@ -858,7 +858,7 @@ async function aiAction(c,action,el,auto){
  const btn=el&&el.querySelector('[data-a="'+action+'"]');if(btn)btn.classList.add('busy');
  if(!auto)toast(action==='fix'?'در حال اصلاح املا…':'در حال رسمی‌نویسی…');
  try{
-  const r=await api('/api/ai',{method:'POST',body:{action,text:c.text,mode:c.mode}});
+  const r=await api('/api/ai',{method:'POST',body:{action,text:c.text,mode:c.mode,dict:dictPrompt()}});
   if(r.text&&r.text.trim()&&r.text!==c.text){pushUndo();c.text=c.mode==='en'?r.text:joinDigits(toFa(r.text));setChunkText(c);touch();toast(action==='fix'?'املا اصلاح شد':'متن رسمی شد',true)}
   else toast(action==='fix'?'غلطی پیدا نشد':'تغییری لازم نبود');
  }catch(e){if(e.message!=='auth')toast('هوش مصنوعی پاسخ نداد: '+e.message)}
