@@ -678,7 +678,7 @@ class Rec{
   const AC=window.AudioContext||window.webkitAudioContext;
   this.ctx=new AC();
   if(this.ctx.state==='suspended')this.ctx.resume();
-  this.stream=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:true,noiseSuppression:true,autoGainControl:true,channelCount:1}});
+  this.stream=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:false,noiseSuppression:false,autoGainControl:true,channelCount:1}});
   let src;try{src=this.ctx.createMediaStreamSource(this.stream)}catch(e){try{this.ctx.close()}catch(er){}this.ctx=new AC();src=this.ctx.createMediaStreamSource(this.stream)}
   if(this.ctx.state==='suspended')await this.ctx.resume();
   this.ratio=this.ctx.sampleRate/16000;this.left=new Float32Array(0);this.pos=0;
