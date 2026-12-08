@@ -10,22 +10,23 @@
 const CFG = {
   groqStt: 'whisper-large-v3',
   cfStt: '@cf/openai/whisper-large-v3-turbo',
-  groqChat: 'openai/gpt-oss-120b',
-  cfChat: '@cf/openai/gpt-oss-120b',
+  groqChats: ['openai/gpt-oss-120b', 'llama-3.3-70b-versatile'],
+  cfChats: ['@cf/meta/llama-3.3-70b-instruct-fp8-fast', '@cf/openai/gpt-oss-120b'],
   cfNeuronsPerMin: 46.63,
 };
 
 
 const SYS = {
-  fix: `You are an expert Persian (Farsi) editor who corrects the output of a speech-to-text engine.
-The engine hears the words right but often SPELLS them wrong. Fix these errors, choosing the word that fits the context:
-- Homophone letters: س/ص/ث، ز/ذ/ض/ظ، ت/ط، ه/ح، ا/ع، غ/ق (e.g. سادره → صادره، احتراما → احتراماً).
-- Missing or extra silent final «ه» (e.g. «به خواست اعلام» → «به خواسته اعلام»، «قطع زمین» → «قطعه زمین»).
-- Words wrongly split or merged, and half-spaces/ZWNJ (میرساند → می‌رساند، تجدید نظر → تجدیدنظر، کتاب ها → کتاب‌ها).
-- Arabic letters ي/ك → ی/ک, tanvin where standard (احتراماً، ضمناً)، simple punctuation.
-Do NOT rephrase, reorder, add, remove or summarize. Keep the speaker's words and tone, including colloquial words.
-Keep every line break exactly as it is. Keep English words in Latin letters.
-Keep numbers exactly as written, in Persian digits (۰-۹), with no spaces, dots, commas or dashes between digits.
+  fix: `You are an expert Persian (Farsi) editor who corrects the raw output of a speech-to-text engine.
+The engine often writes a word the way it SOUNDS, or mishears it as a similar-sounding word. Make the text read as the speaker meant it:
+- Homophone letters: س/ص/ث، ز/ذ/ض/ظ، ت/ط، ه/ح، ا/ع، غ/ق (سادره → صادره، احتراما → احتراماً، بدلان → بطلان).
+- Missing or extra silent final «ه» (به خواست اعلام → به خواسته اعلام، قطع زمین → قطعه زمین).
+- A word that makes no sense in context: replace it with the similar-sounding word that fits (آستان کروان → استان کرمان، استرس سمن → استرداد زمین). Use the surrounding sentence and the topic (letters, legal, business, everyday speech) to decide.
+- Words wrongly split or merged and half-spaces/ZWNJ (میرساند → می‌رساند، تجدید نظر → تجدیدنظر، کتاب ها → کتاب‌ها); an accidentally repeated word (زمین زمین → زمین).
+- Arabic ي/ك → ی/ک, standard tanvin (احتراماً، ضمناً), simple punctuation.
+Do NOT rephrase, reorder, add new ideas, remove content or summarize. Keep the speaker's own words and tone, including colloquial words.
+Keep every line break. Keep English words in Latin letters.
+Keep numbers as written, in Persian digits (۰-۹), with no spaces, dots, commas or dashes between digits.
 Return ONLY the corrected text, with no quotes, tags or commentary.`,
   formal: `You convert spoken, colloquial Persian into formal written Persian suitable for official letters (نثر رسمی اداری).
 Examples: «میخوام» → «خواهشمند است» or «درخواست دارم»، «بهش گفتم» → «به ایشان اعلام شد».
@@ -178,30 +179,42 @@ async function transcribe(req, env, ctx) {
 
 // ---------------- language model ----------------
 async function llm(env, messages) {
-  let note = '';
+  const notes = [];
   if (env.GROQ_API_KEY) {
-    try {
-      const r = await fetch('https://api.groq.com/openai/v1/chat/completions', {
-        method: 'POST',
-        headers: { Authorization: 'Bearer ' + env.GROQ_API_KEY, 'content-type': 'application/json' },
-        body: JSON.stringify({ model: CFG.groqChat, messages, temperature: 0.2, max_completion_tokens: 6000, reasoning_effort: 'medium' }),
-      });
-      if (r.ok) {
-        const j = await r.json();
-        const t = llmText(j);
-        if (t) return { text: t, engine: 'groq', tokens: (j.usage && j.usage.total_tokens) || 0 };
-      } else note = 'groq ' + r.status;
-    } catch (e) { note = 'groq ' + e.message; }
+    for (const model of CFG.groqChats) {
+      try {
+        const body = { model, messages, temperature: 0.2, max_completion_tokens: 8000 };
+        if (model.includes('gpt-oss')) body.reasoning_effort = 'low';
+        const r = await fetch('https://api.groq.com/openai/v1/chat/completions', {
+          method: 'POST',
+          headers: { Authorization: 'Bearer ' + env.GROQ_API_KEY, 'content-type': 'application/json' },
+          body: JSON.stringify(body),
+        });
+        if (r.ok) {
+          const j = await r.json();
+          const t = llmText(j);
+          if (t && t.trim()) return { text: t, engine: 'groq', tokens: (j.usage && j.usage.total_tokens) || 0 };
+          notes.push(model + ': empty');
+        } else notes.push(model + ': ' + r.status + ' ' + (await r.text()).slice(0, 120));
+      } catch (e) { notes.push(model + ': ' + e.message); }
+    }
   }
   if (env.AI) {
-    const r = await env.AI.run(CFG.cfChat, { messages, max_tokens: 6000 });
-    const t = llmText(r);
-    const usage = r && r.usage ? r.usage : {};
-    const pin = usage.prompt_tokens || JSON.stringify(messages).length / 3;
-    const pout = usage.completion_tokens || t.length / 3;
-    return { text: t, engine: 'cloudflare', neurons: pin / 1e6 * 31818 + pout / 1e6 * 68182 };
+    for (const model of CFG.cfChats) {
+      try {
+        const r = await env.AI.run(model, { messages, max_tokens: 6000 });
+        const t = llmText(r);
+        if (t && t.trim()) {
+          const usage = r && r.usage ? r.usage : {};
+          const pin = usage.prompt_tokens || JSON.stringify(messages).length / 3;
+          const pout = usage.completion_tokens || t.length / 3;
+          return { text: t, engine: 'cloudflare', neurons: (pin + pout) / 1e6 * 60000 };
+        }
+        notes.push(model + ': empty');
+      } catch (e) { notes.push(model + ': ' + e.message); }
+    }
   }
-  throw new HttpError(503, 'هیچ موتور هوش مصنوعی در دسترس نیست (' + (note || 'بدون تنظیم') + ')');
+  throw new HttpError(503, 'هوش مصنوعی پاسخ نداد (' + (notes.join(' | ') || 'هیچ موتوری تنظیم نشده') + ')');
 }
 
 function parseJSON(t) {

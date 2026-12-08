@@ -452,7 +452,7 @@ function format(t,mode){
 }
 
 /* ======================= state & api ======================= */
-const S={settings:Object.assign({dict:'',repl:'',punct:false,yek:false,autoFix:false,theme:'auto'},LS.get('sn:settings',{})),mode:LS.get('sn:mode','fa'),projects:[],cache:{},cur:null,select:false,sel:new Set(),undo:[],status:null,target:null};
+const S={settings:Object.assign({dict:'',repl:'',punct:false,yek:false,autoFix:true,theme:'auto'},LS.get('sn:settings',{})),mode:LS.get('sn:mode','fa'),projects:[],cache:{},cur:null,select:false,sel:new Set(),undo:[],status:null,target:null};
 let token=LS.get('sn:token',null);
 async function api(path,o={}){
  const h=Object.assign({},o.headers||{});if(token)h.Authorization='Bearer '+token;
@@ -611,6 +611,7 @@ function elOf(id){return document.querySelector('.chunk[data-id="'+CSS.escape(id
 function stBadge(a,c){
  a=a||elOf(c.id);if(!a)return;const st=a.querySelector('[data-st]');
  if(c._pend){st.className='pend';st.textContent='در حال تبدیل'+(c._pend>1?' ('+toFa(c._pend)+')':'')+'…'}
+ else if(c._fixing){st.className='pend';st.textContent='در حال اصلاح املا…'}
  else if(c._failed&&c._failed.length){st.className='fail';st.innerHTML='';const b=document.createElement('button');b.className='fail';b.innerHTML='<svg class="i" style="width:15px;height:15px"><use href="#i-retry"/></svg>';b.appendChild(document.createTextNode(toFa(c._failed.length)+' بخش تبدیل نشد، دوباره'));b.onclick=()=>retryFailed(c);st.appendChild(b)}
  else{st.className='';st.textContent=c.engine?'':''}
  const pg=a.querySelector('.prog');if(c._prog){pg.classList.remove('hid');pg.firstChild.style.width=Math.round(c._prog*100)+'%'}else pg.classList.add('hid');
@@ -856,6 +857,7 @@ $('#file').onchange=async()=>{
 async function aiAction(c,action,el,auto){
  if(!c.text.trim()){toast('این تکه هنوز متنی ندارد');return}
  const btn=el&&el.querySelector('[data-a="'+action+'"]');if(btn)btn.classList.add('busy');
+ if(action==='fix'){c._fixing=true;stBadge(null,c)}
  if(!auto)toast(action==='fix'?'در حال اصلاح املا…':'در حال رسمی‌نویسی…');
  try{
   const r=await api('/api/ai',{method:'POST',body:{action,text:c.text,mode:c.mode,dict:dictPrompt()}});
@@ -863,6 +865,7 @@ async function aiAction(c,action,el,auto){
   else toast(action==='fix'?'غلطی پیدا نشد':'تغییری لازم نبود');
  }catch(e){if(e.message!=='auth')toast('هوش مصنوعی پاسخ نداد: '+e.message)}
  if(btn)btn.classList.remove('busy');
+ c._fixing=false;stBadge(null,c);
 }
 
 /* --- assistant panel --- */
@@ -966,6 +969,7 @@ document.addEventListener('keydown',e=>{
 async function boot(){
  $('#login').classList.add('hid');$('#app').classList.remove('hid');
  try{const st=await api('/api/settings');if(st&&Object.keys(st).length){S.settings=Object.assign(S.settings,st);LS.set('sn:settings',S.settings);applyTheme()}}catch(e){if(e.message==='auth')return}
+ if((S.settings.v||0)<2){S.settings.v=2;S.settings.autoFix=true;saveSettings()}
  refreshStatus();
  await loadList();
  const last=LS.get('sn:last',null);
