@@ -395,17 +395,17 @@ function convertNumbers(line){
  while(i<p.length){
   const w=p[i],m=w.match(RE);
   if(i%2||!numInfo(m[1])){out.push(w);i++;continue}
-  const groups=[];let total=0,cur=0,on=false,count=0,j=i,tail='',join=false,prevT='';
+  const groups=[];let total=0,cur=0,on=false,count=0,j=i,tail='',join=false,prevT='',lastAdd=0;
   const fin=()=>{if(on){groups.push(String(total+cur));total=0;cur=0;on=false}};
   for(;;){
    const mj=p[j].match(RE),inf=numInfo(mj[1]);count++;
    if(inf.t==='d'){fin();groups.push(inf.s)}
    else if(inf.t==='m'){if(!on){cur=1;on=true}total+=(cur||1)*inf.v;cur=0}
    else{const hm=inf.v===100&&!join&&prevT==='u'&&cur>0&&cur<10;const cont=on&&(join||prevT==='m'||hm);if(on&&!cont)fin();if(hm&&cont)cur*=100;else cur+=inf.v;on=true}
-   prevT=inf.t;tail=mj[2];
+   prevT=inf.t;if(inf.t!=='m')lastAdd=inf.t==='d'?1:inf.v;tail=mj[2];
    if(tail)break;
    const w2=p[j+2];if(w2===undefined)break;
-   if(w2==='و'&&p[j+4]!==undefined&&numInfo(p[j+4].match(RE)[1])){j+=4;join=true;continue}
+   if(w2==='و'&&p[j+4]!==undefined){const ni=numInfo(p[j+4].match(RE)[1]);if(ni&&ni.t!=='d'&&(prevT==='m'?true:(ni.t!=='m'&&lastAdd>ni.v&&lastAdd%Math.pow(10,String(ni.v).length)===0))){j+=4;join=true;continue}break}
    if(numInfo(w2.match(RE)[1])){j+=2;join=false;continue}
    break;
   }
@@ -416,7 +416,7 @@ function convertNumbers(line){
  }
  return out.join('');
 }
-const joinDigits=s=>s.replace(/([0-9۰-۹])(?:[  ‌]*[-–—_][  ‌]*|[  ]+|[,٬](?=[0-9۰-۹]))(?=[0-9۰-۹])/g,'$1');
+const joinDigits=s=>s.replace(/([0-9\u06F0-\u06F9])(?:[ \u00A0\u200c]*[-–—_،,٬][ \u00A0\u200c]*|[ \u00A0]+)(?=[0-9\u06F0-\u06F9])/g,'$1');
 const NLFA=/[  ]*(?:برو[  ]+)?(?:به[  ]+)?(?:خط[  ]+بعدی?|سطر[  ]+بعدی?|اینتر(?:[  ]+بزن)?)[  ]*[.،,!]?[  ]*/g;
 const NLEN=/[  ]*\b(?:new ?line|next line)\b[  ]*[.,!]?[  ]*/gi;
 const PB='(?:^|[ \u00A0]+)',PE='(?=[ \u00A0\n]|$)';
@@ -426,6 +426,8 @@ function fixLine(l,mode){
  l=l.replace(/[  \t]+/g,' ').trim();
  if(mode!=='en'){
   l=convertNumbers(l);
+  l=l.replace(/([\u0621-\u06CC]) ی(من|تو|ما|شما|او|اون|اونا|ایشان)(?=$| |[.،؟!:؛])/g,'$1 $2');
+  l=l.replace(/([\u0621-\u06CC]) ی (?=[\u0621-\u06CC])/g,'$1\u200cی ');
   l=l.replace(/(^| )(ن?می) (?=[ء-ی])/g,'$1$2‌');
   l=l.replace(/([ء-ی]) (ها|های|هایی|هایم|هایت|هایش|هایمان|هایتان|هایشان|ترین)(?=$| |[.،؟!:؛])/g,'$1‌$2');
   l=l.replace(/([؀-ۿ‌]) ?,/g,'$1،').replace(/([؀-ۿ‌]) ?\?/g,'$1؟').replace(/([؀-ۿ‌]) ?;/g,'$1؛');
@@ -709,10 +711,11 @@ class Rec{
  }
  concat(){const a=new Float32Array(this.segLen);let o=0;for(const b of this.seg){a.set(b,o);o+=b.length}return a}
  keepTail(n){const a=this.concat(),t=a.slice(Math.max(0,a.length-n));this.seg=[t];this.segLen=t.length;this.speech=0}
- flush(){if(!this.segLen)return;const pcm=this.concat(),ok=this.speech>=300;this.seg=[];this.segLen=0;this.speech=0;this.sil=0;if(ok)this.o.onSegment(encodeWAV(normalize(pcm),16000),pcm.length/16000)}
+ flush(){if(!this.segLen)return;const pcm=this.concat(),ok=this.speech>=400;this.seg=[];this.segLen=0;this.speech=0;this.sil=0;if(ok){const t=normalize(trimSilence(pcm));if(t.length>8000)this.o.onSegment(encodeWAV(t,16000),t.length/16000)}}
  level(){if(!this.an)return 0;this.an.getByteTimeDomainData(this.td);let s=0;for(let i=0;i<this.td.length;i++){const v=(this.td[i]-128)/128;s+=v*v}return Math.sqrt(s/this.td.length)}
  async stop(){if(!this.active)return;this.active=false;try{this.proc.disconnect()}catch(e){}try{this.stream.getTracks().forEach(t=>t.stop())}catch(e){}this.flush();try{this.ctx.close().catch(()=>{})}catch(e){}}
 }
+function trimSilence(pcm){const f=320,n=Math.floor(pcm.length/f);if(n<3)return pcm;const r=new Float32Array(n);let mx=0;for(let i=0;i<n;i++){let s=0;for(let k=i*f;k<(i+1)*f;k++)s+=pcm[k]*pcm[k];r[i]=Math.sqrt(s/f);if(r[i]>mx)mx=r[i]}const th=Math.max(0.006,mx*0.1);let a=0,b=n-1;while(a<n&&r[a]<th)a++;while(b>a&&r[b]<th)b--;if(a>=b)return pcm;const pad=12;return pcm.slice(Math.max(0,a-pad)*f,Math.min(n,b+pad+1)*f)}
 function normalize(pcm){let pk=0;for(let i=0;i<pcm.length;i++){const a=Math.abs(pcm[i]);if(a>pk)pk=a}if(pk>0.001&&pk<0.7){const g=Math.min(10,0.9/pk);for(let i=0;i<pcm.length;i++)pcm[i]*=g}return pcm}
 function splitPCM(pcm,sr){
  const out=[],max=26*sr,minC=15*sr,win=sr/20;let st=0;
